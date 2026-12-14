@@ -204,15 +204,20 @@ async function ricalca(c, o, ctx, nome) {
   const d = DETTAGLIO[o['svg-dettaglio']] || DETTAGLIO.medio;
   const W = c.width, H = c.height;
   const piccola = ridimensiona(c, d.lato);
-  const colori = +o['svg-colori'] || 16;
+  const img = piccola.getContext('2d').getImageData(0, 0, piccola.width, piccola.height);
+  // i colori li scelgo io: la quantizzazione della libreria su un JPG crea tanti
+  // grigi "quasi bianchi" dovuti alla compressione, cioè migliaia di macchioline
+  const scelta = o['svg-colori'] || 'auto';
+  const pal = scelta === '2'
+    ? [{ r: 0, g: 0, b: 0, a: 255, n: 0 }, { r: 255, g: 255, b: 255, a: 255, n: 1 }]
+    : tavolozza(img.data, scelta === 'auto' ? 0 : +scelta);
   const opzioni = {
     ltres: d.ltres, qtres: d.qtres, pathomit: d.pathomit, rightangleenhance: true,
-    colorsampling: 2, numberofcolors: colori, mincolorratio: 0, colorquantcycles: 3,
-    blurradius: d.blurradius, blurdelta: 20, strokewidth: 0, linefilter: colori <= 4,
+    pal: pal.map(({ r, g, b, a }) => ({ r, g, b, a })), colorquantcycles: 1, mincolorratio: 0,
+    // il bordo dello stesso colore chiude le fessure fra zone vicine
+    blurradius: d.blurradius, blurdelta: 20, strokewidth: 1, linefilter: pal.length <= 4,
     scale: 1, roundcoords: 1, viewbox: true, desc: false, lcpr: 0, qcpr: 0,
   };
-  if (colori === 2) opzioni.pal = [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }];
-  const img = piccola.getContext('2d').getImageData(0, 0, piccola.width, piccola.height);
   if (!worker) {
     worker = new Worker(new URL('./svg-worker.js', import.meta.url));
     worker.onmessage = (e) => { const a = attese.get(e.data.id); attese.delete(e.data.id); a?.(e.data); };
@@ -225,8 +230,88 @@ async function ricalca(c, o, ctx, nome) {
   });
   if (r.errore) throw new Error('Ricalco non riuscito: ' + r.errore);
   // ricalcata in piccolo, ma l'SVG resta grande come l'originale
-  const svg = r.svg.replace('<svg ', `<svg width="${W}" height="${H}" `);
+  let svg = r.svg.replace('<svg ', `<svg width="${W}" height="${H}" `).replace(/ desc="[^"]*"/, '');
+  // sfondo pieno col colore più diffuso: niente buchi anche dove le zone non combaciano
+  const fondo = pal.filter((c) => c.a === 255).sort((a, b) => b.n - a.n)[0];
+  if (fondo && !pal.some((c) => c.a === 0)) {
+    const i = svg.indexOf('>') + 1;
+    svg = svg.slice(0, i) + `<rect width="100%" height="100%" fill="rgb(${fondo.r},${fondo.g},${fondo.b})"/>` + svg.slice(i);
+  }
+  // i tracciati del colore di sfondo, dopo il rettangolo, sono inutili
+  if (fondo) {
+    const f = `fill="rgb(${fondo.r},${fondo.g},${fondo.b})"`;
+    if (!pal.some((c) => c.a === 0)) svg = svg.replace(new RegExp(`<path ${f.replace(/[()]/g, '\\$&')}[^>]*/>`, 'g'), '');
+  }
   return new Blob([svg], { type: 'image/svg+xml' });
+}
+
+// Tavolozza dai colori davvero presenti. max = 0: automatico (solo i colori che
+// coprono una parte apprezzabile dell'immagine), altrimenti al più max colori.
+function tavolozza(px, max) {
+  const BIT = 5, S = 8 - BIT;
+  const cnt = new Float64Array(1 << (3 * BIT)), sr = new Float64Array(cnt.length), sg = new Float64Array(cnt.length), sb = new Float64Array(cnt.length);
+  const passo = Math.max(1, Math.floor(px.length / 4 / 300000)) * 4;
+  let opachi = 0, trasp = 0;
+  for (let i = 0; i < px.length; i += passo) {
+    if (px[i + 3] < 128) { trasp++; continue; }
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    const k = ((r >> S) << (2 * BIT)) | ((g >> S) << BIT) | (b >> S);
+    cnt[k]++; sr[k] += r; sg[k] += g; sb[k] += b; opachi++;
+  }
+  const bins = [];
+  for (let k = 0; k < cnt.length; k++) if (cnt[k]) bins.push({ n: cnt[k], r: sr[k] / cnt[k], g: sg[k] / cnt[k], b: sb[k] / cnt[k] });
+  bins.sort((a, b) => b.n - a.n);
+  const d2 = (a, b) => (a.r - b.r) ** 2 + (a.g - b.g) ** 2 + (a.b - b.b) ** 2;
+  let centri = [];
+  if (bins.length) {
+    if (!max) {
+      // "massa" di un colore = pixel con tinta simile (raggio 36). Le sfumature dei bordi
+      // di un disegno sono sparse su tanti grigi e non arrivano mai alla soglia;
+      // il cielo o un muro di una foto sì.
+      const cand = bins.filter((x) => x.n / opachi >= 0.0002).slice(0, 2500);
+      for (const x of cand) { x.m = 0; for (const y of cand) if (d2(x, y) <= 36 * 36) x.m += y.n; }
+      centri.push({ ...cand.reduce((a, b) => (b.m > a.m ? b : a)) });
+      while (centri.length < 24) {
+        let meglio = null, punti = 0;
+        for (const x of cand) {
+          if (x.m / opachi < 0.015) continue;
+          const v = Math.min(...centri.map((c) => d2(c, x)));
+          if (v < 50 * 50) continue;
+          const p = x.m * Math.sqrt(v);
+          if (p > punti) { punti = p; meglio = x; }
+        }
+        if (!meglio) break;
+        centri.push({ ...meglio });
+      }
+    } else {
+      // primo il più frequente, poi via via il più lontano da quelli già presi (pesato sulla frequenza)
+      centri.push({ ...bins[0] });
+      const cand = bins.filter((x) => x.n / opachi >= 0.0005);
+      while (centri.length < max) {
+        let meglio = null, punti = 0;
+        for (const x of cand) {
+          const p = Math.sqrt(x.n) * Math.min(...centri.map((c) => d2(c, x)));
+          if (p > punti) { punti = p; meglio = x; }
+        }
+        if (!meglio) break;
+        centri.push({ ...meglio });
+      }
+    }
+    // qualche giro di k-means sui gruppi
+    for (let giro = 0; giro < 6; giro++) {
+      const acc = centri.map(() => ({ n: 0, r: 0, g: 0, b: 0 }));
+      for (const x of bins) {
+        let j = 0, m = Infinity;
+        centri.forEach((c, i) => { const v = d2(c, x); if (v < m) { m = v; j = i; } });
+        const a = acc[j]; a.n += x.n; a.r += x.r * x.n; a.g += x.g * x.n; a.b += x.b * x.n;
+      }
+      centri = acc.filter((a) => a.n > 0).map((a) => ({ n: a.n, r: a.r / a.n, g: a.g / a.n, b: a.b / a.n }));
+    }
+  }
+  const pal = centri.sort((a, b) => b.n - a.n).map((c) => ({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b), a: 255, n: c.n }));
+  if (trasp / (trasp + opachi) > 0.005) pal.push({ r: 0, g: 0, b: 0, a: 0, n: trasp });
+  if (!pal.length) pal.push({ r: 255, g: 255, b: 255, a: 255, n: 1 });
+  return pal;
 }
 
 // ---------- PDF ----------

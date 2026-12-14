@@ -156,7 +156,7 @@ function opzioniPer(cat, t) {
   if (cat === 'immagini') {
     if (['jpg', 'webp', 'avif'].includes(t)) o.push({ id: `qualita-${t}`, tipo: 'range', et: 'Qualità', min: 10, max: 100, def: t === 'avif' ? 60 : 85, suff: '%' });
     if (t === 'svg') {
-      o.push({ id: 'svg-colori', tipo: 'select', et: 'Colori', valori: [['2', '2 (bianco e nero)'], ['4', '4'], ['8', '8'], ['16', '16'], ['32', '32'], ['64', '64 (più fedele, file più pesante)']], def: '16' });
+      o.push({ id: 'svg-colori', tipo: 'select', et: 'Colori', valori: [['auto', 'automatico (quelli presenti)'], ['2', 'bianco e nero'], ['4', 'al massimo 4'], ['8', 'al massimo 8'], ['16', 'al massimo 16'], ['32', 'al massimo 32'], ['64', 'al massimo 64 (file pesante)']], def: 'auto' });
       o.push({ id: 'svg-dettaglio', tipo: 'select', et: 'Dettaglio', valori: [['basso', 'basso (forme morbide, file leggero)'], ['medio', 'medio'], ['alto', 'alto (più preciso, più lento)']], def: 'medio' });
       o.push({ tipo: 'nota', testo: 'L\'immagine viene ricalcata in forme vettoriali: rende al meglio con loghi, disegni e scritte; le foto diventano un\'illustrazione a zone di colore.' });
     }
