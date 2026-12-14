@@ -192,10 +192,12 @@ async function ico(c, misure) {
 
 // ---------- SVG (ricalco vettoriale) ----------
 const DETTAGLIO = {
-  // lato massimo su cui ricalcare, tolleranze di linee/curve, macchie più piccole di pathomit px ignorate
-  basso: { lato: 600, ltres: 2, qtres: 2, pathomit: 16, blurradius: 2 },
-  medio: { lato: 1000, ltres: 1, qtres: 1, pathomit: 8, blurradius: 1 },
-  alto: { lato: 1600, ltres: 0.5, qtres: 0.5, pathomit: 4, blurradius: 0 },
+  // lato su cui ricalcare (le immagini piccole vengono ingrandite: curve più fedeli),
+  // sfocatura contro i difetti del JPG, macchie più piccole di turdsize px ignorate,
+  // alphamax = quanto arrotondare gli angoli (più alto = più morbido)
+  basso: { lato: 900, sfoca: 1.5, turdsize: 12, alphamax: 1.2, opttolerance: 0.4 },
+  medio: { lato: 1400, sfoca: 1, turdsize: 6, alphamax: 1, opttolerance: 0.2 },
+  alto: { lato: 2000, sfoca: 0.6, turdsize: 3, alphamax: 0.9, opttolerance: 0.1 },
 };
 let worker, idWorker = 0;
 const attese = new Map();
@@ -203,46 +205,35 @@ const attese = new Map();
 async function ricalca(c, o, ctx, nome) {
   const d = DETTAGLIO[o['svg-dettaglio']] || DETTAGLIO.medio;
   const W = c.width, H = c.height;
-  const piccola = ridimensiona(c, d.lato);
-  const img = piccola.getContext('2d').getImageData(0, 0, piccola.width, piccola.height);
+  // porto il lato più lungo a d.lato (ingrandendo al massimo 3 volte), con una leggera sfocatura
+  const k = Math.min(3, d.lato / Math.max(W, H));
+  const base = k < 1 ? ridimensiona(c, d.lato) : c;
+  const piccola = tela(Math.max(1, Math.round(W * k)), Math.max(1, Math.round(H * k)));
+  const g = piccola.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.filter = `blur(${(d.sfoca * Math.max(1, k)).toFixed(2)}px)`;
+  g.drawImage(base, 0, 0, piccola.width, piccola.height);
+  g.filter = 'none';
+  const img = g.getImageData(0, 0, piccola.width, piccola.height);
   // i colori li scelgo io: la quantizzazione della libreria su un JPG crea tanti
   // grigi "quasi bianchi" dovuti alla compressione, cioè migliaia di macchioline
   const scelta = o['svg-colori'] || 'auto';
   const pal = scelta === '2'
     ? [{ r: 0, g: 0, b: 0, a: 255, n: 0 }, { r: 255, g: 255, b: 255, a: 255, n: 1 }]
     : tavolozza(img.data, scelta === 'auto' ? 0 : +scelta);
-  const opzioni = {
-    ltres: d.ltres, qtres: d.qtres, pathomit: d.pathomit, rightangleenhance: true,
-    pal: pal.map(({ r, g, b, a }) => ({ r, g, b, a })), colorquantcycles: 1, mincolorratio: 0,
-    // il bordo dello stesso colore chiude le fessure fra zone vicine
-    blurradius: d.blurradius, blurdelta: 20, strokewidth: 1, linefilter: pal.length <= 4,
-    scale: 1, roundcoords: 1, viewbox: true, desc: false, lcpr: 0, qcpr: 0,
-  };
+  const opz = { turdsize: Math.round(d.turdsize * Math.max(1, k)), alphamax: d.alphamax, opttolerance: d.opttolerance, W, H };
   if (!worker) {
-    worker = new Worker(new URL('./svg-worker.js', import.meta.url));
+    worker = new Worker(new URL('./svg-worker.js', import.meta.url), { type: 'module' });
     worker.onmessage = (e) => { const a = attese.get(e.data.id); attese.delete(e.data.id); a?.(e.data); };
   }
   ctx.stato(`${nome}: ricalco in vettoriale…`);
   const id = ++idWorker;
   const r = await new Promise((ok) => {
     attese.set(id, ok);
-    worker.postMessage({ id, data: img.data.buffer, width: img.width, height: img.height, opzioni }, [img.data.buffer]);
+    worker.postMessage({ id, data: img.data.buffer, width: img.width, height: img.height, pal: pal.map(({ r, g, b, a }) => ({ r, g, b, a })), opz }, [img.data.buffer]);
   });
   if (r.errore) throw new Error('Ricalco non riuscito: ' + r.errore);
-  // ricalcata in piccolo, ma l'SVG resta grande come l'originale
-  let svg = r.svg.replace('<svg ', `<svg width="${W}" height="${H}" `).replace(/ desc="[^"]*"/, '');
-  // sfondo pieno col colore più diffuso: niente buchi anche dove le zone non combaciano
-  const fondo = pal.filter((c) => c.a === 255).sort((a, b) => b.n - a.n)[0];
-  if (fondo && !pal.some((c) => c.a === 0)) {
-    const i = svg.indexOf('>') + 1;
-    svg = svg.slice(0, i) + `<rect width="100%" height="100%" fill="rgb(${fondo.r},${fondo.g},${fondo.b})"/>` + svg.slice(i);
-  }
-  // i tracciati del colore di sfondo, dopo il rettangolo, sono inutili
-  if (fondo) {
-    const f = `fill="rgb(${fondo.r},${fondo.g},${fondo.b})"`;
-    if (!pal.some((c) => c.a === 0)) svg = svg.replace(new RegExp(`<path ${f.replace(/[()]/g, '\\$&')}[^>]*/>`, 'g'), '');
-  }
-  return new Blob([svg], { type: 'image/svg+xml' });
+  return new Blob([r.svg], { type: 'image/svg+xml' });
 }
 
 // Tavolozza dai colori davvero presenti. max = 0: automatico (solo i colori che
@@ -308,7 +299,9 @@ function tavolozza(px, max) {
       centri = acc.filter((a) => a.n > 0).map((a) => ({ n: a.n, r: a.r / a.n, g: a.g / a.n, b: a.b / a.n }));
     }
   }
-  const pal = centri.sort((a, b) => b.n - a.n).map((c) => ({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b), a: 255, n: c.n }));
+  // quasi nero e quasi bianco diventano puri (la media dei pixel JPG dà #0c0c0c)
+  const netto = (c) => (Math.max(c.r, c.g, c.b) <= 28 ? { r: 0, g: 0, b: 0 } : Math.min(c.r, c.g, c.b) >= 232 ? { r: 255, g: 255, b: 255 } : c);
+  const pal = centri.sort((a, b) => b.n - a.n).map((c) => ({ ...netto({ r: Math.round(c.r), g: Math.round(c.g), b: Math.round(c.b) }), a: 255, n: c.n }));
   if (trasp / (trasp + opachi) > 0.005) pal.push({ r: 0, g: 0, b: 0, a: 0, n: trasp });
   if (!pal.length) pal.push({ r: 255, g: 255, b: 255, a: 255, n: 1 });
   return pal;
