@@ -12,14 +12,24 @@ export async function converti(t, items, o, ctx) {
     if (t === 'svg') return { nome: conExt(it.file.name, 'svg'), blob: await ricalca(ridimensiona(src, o['lato-max']), o, ctx, it.file.name) };
     const c = ridimensiona(src, o['lato-max']);
     const blob = await codifica(c, t, o);
-    return { nome: conExt(it.file.name, t), blob };
+    const nota = src.ridotta && c === src ? `Ridotta da ${src.ridotta} a ${c.width}×${c.height}: Safari non elabora immagini più grandi.` : '';
+    return { nome: conExt(it.file.name, t), blob, nota };
   });
 }
 
 // ---------- lettura ----------
+// Safari (iPhone/iPad) non disegna canvas oltre ~16,7 milioni di pixel: le foto
+// da 48 MP vengono ridotte quanto basta. Altrove il limite è molto più alto.
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const SAFARI = IOS || (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent));
+const MAX_PIXEL = SAFARI ? 16_000_000 : 120_000_000;
+
 async function decodifica(it, o) {
   let blob = it.file;
-  if (it.fmt === 'heic') {
+  if (it.fmt === 'svg') return svgCanvas(blob, +o['svg-lato'] || 1024);
+  let src = await leggiNativo(blob);
+  if (!src && it.fmt === 'heic') {
+    // Safari legge l'HEIC da solo; gli altri browser passano da heic2any
     const heic2any = await caricaScript('lib/heic2any.min.js', 'heic2any');
     try {
       const r = await heic2any({ blob, toType: 'image/png' });
@@ -27,19 +37,29 @@ async function decodifica(it, o) {
     } catch (e) {
       throw new Error('Non riesco a leggere questa foto HEIC' + (e?.message ? ` (${e.message})` : ''));
     }
+    src = await leggiNativo(blob);
   }
-  if (it.fmt === 'svg') return svgCanvas(blob, +o['svg-lato'] || 1024);
+  if (!src) throw new Error('Il browser non riesce a leggere questa immagine');
+  const { img, w, h } = src;
+  const k = Math.min(1, Math.sqrt(MAX_PIXEL / (w * h)));
+  const c = tela(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(img, 0, 0, c.width, c.height);
+  img.close?.();
+  if (k < 1) c.ridotta = `${w}×${h}`;
+  return c;
+}
+
+async function leggiNativo(blob) {
   try {
     const bmp = await createImageBitmap(blob);
-    const c = tela(bmp.width, bmp.height);
-    c.getContext('2d').drawImage(bmp, 0, 0);
-    bmp.close();
-    return c;
+    return { img: bmp, w: bmp.width, h: bmp.height };
   } catch {
-    const img = await caricaImg(blob);
-    const c = tela(img.naturalWidth, img.naturalHeight);
-    c.getContext('2d').drawImage(img, 0, 0);
-    return c;
+    try {
+      const img = await caricaImg(blob);
+      return { img, w: img.naturalWidth, h: img.naturalHeight };
+    } catch { return null; }
   }
 }
 
@@ -116,10 +136,35 @@ function toBlob(c, mime, q) {
 async function codifica(c, t, o) {
   if (t === 'png') return toBlob(c, 'image/png');
   if (t === 'jpg') return toBlob(conSfondo(c, o.sfondo), 'image/jpeg', (o['qualita-jpg'] ?? 85) / 100);
-  if (t === 'webp') return toBlob(c, 'image/webp', (o['qualita-webp'] ?? 85) / 100);
+  if (t === 'webp') return webp(c, o['qualita-webp'] ?? 85);
   if (t === 'avif') return avif(c, o['qualita-avif'] ?? 60);
   if (t === 'bmp') return bmp(conSfondo(c, o.sfondo));
   throw new Error('Formato non gestito: ' + t);
+}
+
+// WebP: Chrome ed Edge lo scrivono da soli; Safari no (restituisce un PNG), allora libwebp in wasm
+let webpMod;
+async function webp(c, qualita) {
+  if (!SAFARI) {
+    const b = await toBlob(c, 'image/webp', qualita / 100);
+    if (b.type === 'image/webp') return b;
+  }
+  if (!webpMod) {
+    const { default: factory } = await import('../lib/webp/webp_enc.js');
+    webpMod = factory({ noInitialRun: true });
+  }
+  const m = await webpMod;
+  await pausa();
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height);
+  const out = m.encode(d.data, c.width, c.height, {
+    quality: qualita, target_size: 0, target_PSNR: 0, method: 4, sns_strength: 50, filter_strength: 60,
+    filter_sharpness: 0, filter_type: 1, partitions: 0, segments: 4, pass: 1, show_compressed: 0,
+    preprocessing: 0, autofilter: 0, partition_limit: 0, alpha_compression: 1, alpha_filtering: 1,
+    alpha_quality: 100, lossless: 0, exact: 0, image_hint: 0, emulate_jpeg_size: 0, thread_level: 0,
+    low_memory: 0, near_lossless: 100, use_delta_palette: 0, use_sharp_yuv: 0,
+  });
+  if (!out) throw new Error('Codifica WebP non riuscita');
+  return new Blob([out], { type: MIME.webp });
 }
 
 let avifMod;

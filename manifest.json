@@ -1,0 +1,15 @@
+{
+  "name": "Convertitore di file",
+  "short_name": "Converti",
+  "description": "Converte immagini, foto iPhone, fogli di calcolo, PDF, archivi, modelli 3D, font e documenti nel browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f1ec",
+  "theme_color": "#e4572e",
+  "icons": [
+    { "src": "icona-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icona-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icona.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

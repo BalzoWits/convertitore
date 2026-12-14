@@ -2,19 +2,43 @@ import { FORMATI, CATEGORIE, ETICHETTE, destinazioni, riconosci } from './format
 import { messaggio, pausa } from './conv/util.js';
 
 const $ = (id) => document.getElementById(id);
-const st = { items: [], cartella: false, target: null, risultati: [], urls: [] };
+const st = { items: [], cartella: false, target: null, risultati: [], urls: [], anteprime: [] };
 
-// ---------- elenco formati letti ----------
+// ---------- dispositivo ----------
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const SAFARI = IOS || (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent));
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.documentElement.classList.add('touch');
+// su iPhone e iPad la scelta di una cartella non esiste
+if (IOS || !('webkitdirectory' in document.createElement('input'))) document.documentElement.classList.add('no-cartella');
+
+// ---------- icone ----------
+const PERCORSI = {
+  immagini: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  dati: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 10h18M3 15h18M9.5 4v16"/>',
+  pdf: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M8.5 16.5c2-1 3.5-4 3.5-6.5 0 2.5 1.5 5.5 3.5 6.5"/>',
+  archivi: '<path d="M4 8h16v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM3 4h18v4H3z"/><path d="M10 12h4"/>',
+  'tre-d': '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  font: '<path d="M3 19L8.5 5h1L15 19M5.2 14h7.6"/><circle cx="18.5" cy="15.5" r="3"/><path d="M21.5 12.5V19"/>',
+  documenti: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12.5h6M9 16.5h6"/>',
+  misti: '<path d="M8 3h7l4 4v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M15 3v4h4M3 8v11a2 2 0 0 0 2 2h9"/>',
+};
+const icona = (cat) => `<span class="ico c-${cat}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${PERCORSI[cat] || PERCORSI.misti}</svg></span>`;
+
+// ---------- cosa posso convertire ----------
 {
   const per = {};
-  for (const [id, f] of Object.entries(FORMATI)) (per[f.cat] ||= []).push(f.nome);
-  $('elencoFormati').innerHTML = '<dl>' + Object.entries(CATEGORIE)
-    .map(([c, n]) => `<dt>${n}</dt><dd>${per[c].join(', ')}</dd>`).join('') + '</dl>';
+  for (const f of Object.values(FORMATI)) (per[f.cat] ||= []).push(f.nome);
+  per.pdf = ['in immagini o testo', 'dividi', 'estrai pagine', 'unisci'];
+  $('categorie').innerHTML = Object.entries(CATEGORIE)
+    .map(([c, n]) => `<div class="cat c-${c}">${icona(c)}<div><b>${n}</b><span>${per[c].join(' · ')}</span></div></div>`).join('');
 }
 
 // ---------- scelta dei file ----------
-$('sceltaFile').onclick = () => $('inFile').click();
-$('sceltaCartella').onclick = () => $('inCartella').click();
+$('sceltaFile').onclick = (e) => { e.stopPropagation(); $('inFile').click(); };
+$('sceltaCartella').onclick = (e) => { e.stopPropagation(); $('inCartella').click(); };
+$('drop').onclick = () => $('inFile').click();
+$('aggiungiAltri').onclick = () => $('inFile').click();
 $('inFile').onchange = (e) => { aggiungi([...e.target.files].map((f) => ({ file: f, path: f.name }))); e.target.value = ''; };
 $('inCartella').onchange = (e) => {
   const fs = [...e.target.files];
@@ -64,30 +88,50 @@ async function aggiungi(nuovi) {
   st.target = null;
   mostraFile();
   mostraTarget();
+  // scelti i file, la zona di scelta non serve più (si aggiunge con "+ Aggiungi")
+  $('passo1').hidden = true;
   $('passo2').hidden = false;
   $('passo3').hidden = true;
-  $('passo2').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 $('ricomincia').onclick = () => {
   st.items = []; st.cartella = false; st.target = null;
   pulisciRisultati();
+  st.anteprime.forEach((u) => URL.revokeObjectURL(u)); st.anteprime = [];
   $('passo2').hidden = $('passo3').hidden = true;
+  $('passo1').hidden = false;
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
 const dimensione = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`;
 const esc = (s) => s.replace(/[<&>"]/g, (c) => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// anteprima solo per le immagini che il browser sa mostrare (e non enormi)
+const MOSTRABILI = new Set(['png', 'jpg', 'webp', 'gif', 'avif', 'bmp', 'ico', 'svg', ...(SAFARI ? ['heic'] : [])]);
+function miniatura(it) {
+  const cat = FORMATI[it.fmt]?.cat || 'misti';
+  if (!MOSTRABILI.has(it.fmt) || it.file.size > 25e6) return icona(cat);
+  if (!it.url) { it.url = URL.createObjectURL(it.file); st.anteprime.push(it.url); }
+  return `<img class="anteprima" src="${it.url}" alt="" loading="lazy" decoding="async" data-cat="${cat}">`;
+}
+function ripiegaIcone(box) {
+  box.querySelectorAll('img.anteprima[data-cat]').forEach((img) => { img.onerror = () => { img.outerHTML = icona(img.dataset.cat); }; });
+}
+
 function mostraFile() {
   const ul = $('files');
   const MAX = 40;
+  const n = st.items.length;
+  $('titoloFile').textContent = st.cartella ? `Cartella «${st.cartella}» · ${n} file` : n === 1 ? '1 file scelto' : `${n} file scelti`;
   ul.innerHTML = st.items.slice(0, MAX).map((it, i) => {
     const f = FORMATI[it.fmt];
-    return `<li><span class="badge${f ? '' : ' ko'}">${f ? f.nome : 'sconosciuto'}</span>
-      <span class="nome" title="${esc(it.path)}">${esc(it.path)}</span>
-      <span class="dim">${dimensione(it.file.size)}</span>
-      <button class="x" data-i="${i}" title="Togli" type="button">×</button></li>`;
-  }).join('') + (st.items.length > MAX ? `<li class="altri">… e altri ${st.items.length - MAX} file</li>` : '');
+    return `<li class="c-${f ? f.cat : 'misti'}">${miniatura(it)}
+      <div class="testo"><span class="nome" title="${esc(it.path)}">${esc(it.path)}</span>
+      <span class="dett"><span class="badge${f ? '' : ' ko'}">${f ? f.nome : 'SCONOSCIUTO'}</span>${dimensione(it.file.size)}</span></div>
+      <button class="x" data-i="${i}" title="Togli" aria-label="Togli ${esc(it.path)}" type="button">×</button></li>`;
+  }).join('') + (n > MAX ? `<li class="altri">… e altri ${n - MAX} file</li>` : '');
+  ripiegaIcone(ul);
   ul.querySelectorAll('.x').forEach((b) => b.onclick = () => {
     st.items.splice(+b.dataset.i, 1);
     if (!st.items.length) return $('ricomincia').click();
@@ -117,13 +161,24 @@ function calcolaTarget() {
   return { lista, nota, cat: cats.size === 1 ? [...cats][0] : null };
 }
 
-function etichetta(t, cat, fmtUnico) {
-  if (t === 'zip-tutti') return st.cartella ? 'ZIP della cartella' : 'ZIP (tutti insieme)';
-  if (cat === 'immagini' && t === 'svg') return 'SVG<small>vettoriale</small>';
-  if (cat === 'immagini' && t === fmtUnico) return `${ETICHETTE[t]}<small>ridimensiona / comprimi</small>`;
-  if (cat === 'pdf' && (t === 'png' || t === 'jpg')) return `${ETICHETTE[t]}<small>una immagine per pagina</small>`;
-  if (cat === 'archivi' && t === 'zip') return 'ZIP';
-  return ETICHETTE[t] || t;
+// breve descrizione sotto ogni formato di arrivo
+const DESCR = {
+  immagini: { png: 'senza perdita, trasparenza', jpg: 'foto, file leggero', webp: 'per il web', avif: 'il più leggero', svg: 'vettoriale, ricalcato', bmp: 'senza compressione', ico: 'icona di siti e Windows', pdf: 'documento' },
+  dati: { xlsx: 'Excel', csv: 'testo con separatore', tsv: 'testo con tabulazioni', ods: 'LibreOffice', json: 'per i programmi', xml: 'dati strutturati', html: 'tabella web' },
+  pdf: { png: 'un\'immagine per pagina', jpg: 'un\'immagine per pagina', txt: 'solo il testo', 'pdf-dividi': 'un PDF per pagina', 'pdf-estrai': 'scegli quali pagine', 'pdf-unisci': 'nell\'ordine scelto' },
+  archivi: { estrai: 'file per file', zip: 'riconfeziona' },
+  'tre-d': { stl: 'stampa 3D', '3mf': 'stampa 3D (Bambu, Prusa)', obj: 'modellazione', glb: 'web e realtà aumentata', ply: 'scansioni 3D' },
+  font: { sfnt: 'per il computer', woff: 'per il web', woff2: 'web, più leggero' },
+  documenti: { html: 'pagina web', md: 'testo formattato', txt: 'solo il testo', 'pdf-stampa': 'tramite la stampa' },
+};
+const NOMI = { 'pdf-dividi': 'Dividi', 'pdf-estrai': 'Estrai pagine', 'pdf-unisci': 'Unisci', 'pdf-stampa': 'PDF', estrai: 'Estrai', txt: 'TXT', md: 'Markdown', xlsx: 'XLSX', ods: 'ODS', sfnt: 'TTF / OTF' };
+
+function info(t, cat, fmtUnico) {
+  if (t === 'zip-tutti') return { nome: 'ZIP', sotto: st.cartella ? 'tutta la cartella' : 'tutti in un archivio', cat: cat || 'archivi' };
+  const nome = NOMI[t] || ETICHETTE[t] || t;
+  let sotto = DESCR[cat]?.[t] || '';
+  if (cat === 'immagini' && t === fmtUnico && t !== 'svg') sotto = 'ridimensiona / comprimi';
+  return { nome, sotto, cat };
 }
 
 function mostraTarget() {
@@ -133,16 +188,18 @@ function mostraTarget() {
   $('notaMista').hidden = !nota;
   $('notaMista').textContent = nota;
   const box = $('target');
-  box.innerHTML = lista.length ? lista.map((t) => `<button type="button" data-t="${t}" class="${t === st.target ? 'on' : ''}">${etichetta(t, cat, fmtUnico)}</button>`).join('')
-    : '<span class="vuoto">Nessuna conversione disponibile.</span>';
   if (lista.length === 1 && !st.target) st.target = lista[0];
+  box.innerHTML = lista.length ? lista.map((t) => {
+    const i = info(t, cat, fmtUnico);
+    return `<button type="button" data-t="${t}" class="c-${i.cat}${t === st.target ? ' on' : ''}" aria-pressed="${t === st.target}"><b>${i.nome}</b>${i.sotto ? `<small>${i.sotto}</small>` : ''}</button>`;
+  }).join('') : '<span class="vuoto">Nessuna conversione disponibile.</span>';
   box.querySelectorAll('button').forEach((b) => {
-    if (b.dataset.t === st.target) b.classList.add('on');
     b.onclick = () => { st.target = b.dataset.t; mostraTarget(); };
   });
   mostraOpzioni(cat);
-  $('converti').disabled = !st.target;
-  $('converti').textContent = st.target ? `Converti in ${etichetta(st.target, cat, fmtUnico).replace(/<small>.*<\/small>/, '')}` : 'Scegli il formato';
+  const c = $('converti');
+  c.disabled = !st.target;
+  c.textContent = st.target ? `Converti in ${info(st.target, cat, fmtUnico).nome}` : 'Scegli il formato di arrivo';
 }
 
 // ---------- opzioni ----------
@@ -209,7 +266,7 @@ function mostraOpzioni(cat) {
   for (const op of ops) {
     const riga = document.createElement('div');
     riga.className = 'opt';
-    if (op.tipo === 'nota') { riga.innerHTML = `<span class="aiuto" style="margin:0">${op.testo}</span>`; box.appendChild(riga); continue; }
+    if (op.tipo === 'nota') { riga.classList.add('nota-opt'); riga.innerHTML = `<span class="aiuto">${op.testo}</span>`; box.appendChild(riga); continue; }
     const v = valore(op);
     let campo = '';
     if (op.tipo === 'numero') campo = `<input type="number" min="1" step="1" value="${v}" placeholder="${op.ph || ''}">`;
@@ -218,7 +275,7 @@ function mostraOpzioni(cat) {
     else if (op.tipo === 'select') campo = `<select>${op.valori.map(([k, n]) => `<option value="${k}"${k === v ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
     else if (op.tipo === 'check') campo = `<label><input type="checkbox"${v ? ' checked' : ''}> sì</label>`;
     else if (op.tipo === 'colore') campo = `<input type="color" value="${v}">`;
-    else if (op.tipo === 'checks') campo = op.valori.map((x) => `<label><input type="checkbox" value="${x}"${v.includes(x) ? ' checked' : ''}>${x}</label>`).join('');
+    else if (op.tipo === 'checks') campo = `<span class="checks">${op.valori.map((x) => `<label><input type="checkbox" value="${x}"${v.includes(x) ? ' checked' : ''}>${x}</label>`).join('')}</span>`;
     riga.innerHTML = `<span>${op.et}</span>${campo}${op.aiuto ? `<span class="aiuto">${op.aiuto}</span>` : ''}`;
     riga.oninput = riga.onchange = () => {
       if (op.tipo === 'checks') salvate[op.id] = [...riga.querySelectorAll('input:checked')].map((i) => +i.value);
@@ -250,8 +307,9 @@ $('converti').onclick = async () => {
   pulisciRisultati();
   $('passo3').hidden = false;
   $('converti').disabled = true;
+  $('barra').hidden = false;
   stato('Preparo…');
-  $('passo3').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  $('passo3').scrollIntoView({ behavior: 'smooth', block: 'start' });
   const ctx = { stato: (s) => stato(s) };
   const t0 = performance.now();
   try {
@@ -270,6 +328,7 @@ $('converti').onclick = async () => {
     stato('Errore: ' + messaggio(e), 'ko');
   } finally {
     $('converti').disabled = false;
+    $('barra').hidden = true;
   }
 };
 
@@ -292,30 +351,56 @@ function mostraRisultati(ris, ms) {
   ul.innerHTML = '';
   for (const r of ris) {
     const li = document.createElement('li');
+    const ext = (r.nome.match(/\.([^./]+)$/) || [, ''])[1].toLowerCase();
+    const fmt = Object.entries(FORMATI).find(([, f]) => f.ext.includes(ext));
+    const cat = fmt ? fmt[1].cat : (ext === 'txt' ? 'documenti' : 'misti');
+    li.className = `c-${cat}`;
     if (r.errore) {
-      li.innerHTML = `<span class="badge ko">errore</span><span class="nome">${esc(r.nome)}<br><span class="err">${esc(r.errore)}</span></span>`;
+      li.innerHTML = `<span class="ico c-pdf" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.5"/></svg></span>
+        <div class="testo"><span class="nome">${esc(r.nome)}</span><span class="err">${esc(r.errore)}</span></div>`;
     } else if (r.stampa) {
-      li.innerHTML = `<span class="badge">PDF</span><span class="nome">${esc(r.nome)}</span>`;
+      li.innerHTML = `${icona('documenti')}<div class="testo"><span class="nome">${esc(r.nome)}</span><span class="dett"><span class="badge">PDF</span>nella finestra di stampa scegli «Salva come PDF»</span></div><div class="azioni"></div>`;
       const b = document.createElement('button');
       b.className = 'btn piccolo'; b.type = 'button'; b.textContent = 'Salva come PDF';
       b.onclick = () => stampa(r.stampa);
-      li.appendChild(b);
+      li.querySelector('.azioni').appendChild(b);
     } else {
       const url = URL.createObjectURL(r.blob);
       st.urls.push(url);
-      const img = /^image\/(png|jpeg|webp|avif|gif|bmp|svg)/.test(r.blob.type) && r.blob.size < 30e6 ? `<img class="mini" src="${url}" alt="">` : '';
-      li.innerHTML = `${img}<span class="nome" title="${esc(r.nome)}">${esc(r.nome)}</span><span class="dim">${dimensione(r.blob.size)}</span>
-        <a class="btn piccolo" href="${url}" download="${esc(r.nome.split('/').pop())}">Scarica</a>`;
+      const vedi = /^image\/(png|jpeg|webp|avif|gif|bmp|svg)/.test(r.blob.type) && r.blob.size < 30e6;
+      const nomeFile = r.nome.split('/').pop();
+      li.innerHTML = `${vedi ? `<img class="anteprima" src="${url}" alt="" data-cat="${cat}">` : icona(cat)}
+        <div class="testo"><span class="nome" title="${esc(r.nome)}">${esc(r.nome)}</span>
+        <span class="dett"><span class="badge">${esc(ext.toUpperCase() || 'FILE')}</span>${dimensione(r.blob.size)}</span>
+        ${r.nota ? `<span class="avviso">${esc(r.nota)}</span>` : ''}</div>
+        <div class="azioni"><a class="btn piccolo" href="${url}" download="${esc(nomeFile)}">Scarica</a></div>`;
+      // su telefono e tablet: il foglio di condivisione permette "Salva immagine", "Salva su File", AirDrop…
+      if (TOUCH && navigator.canShare) {
+        const file = new File([r.blob], nomeFile, { type: r.blob.type || 'application/octet-stream' });
+        if (navigator.canShare({ files: [file] })) {
+          const b = document.createElement('button');
+          b.className = 'btn sec piccolo'; b.type = 'button';
+          b.textContent = r.blob.type.startsWith('image/') && IOS ? 'Salva in Foto…' : 'Condividi…';
+          b.onclick = () => navigator.share({ files: [file] }).catch(() => {});
+          li.querySelector('.azioni').appendChild(b);
+        }
+      }
+      ripiegaIcone(li);
     }
     ul.appendChild(li);
   }
   $('scaricaTutto').hidden = ok.filter((r) => r.blob).length < 2;
-  // un solo file: lo scarico subito
-  if (ok.length === 1 && ok[0].blob && !ko) ul.querySelector('a.btn')?.click();
-  if (ok.length === 1 && ok[0].stampa && !ko) stampa(ok[0].stampa);
+  // un solo file: sul computer lo scarico subito (su iPhone/iPad meglio lasciar scegliere)
+  if (!TOUCH && ok.length === 1 && ok[0].blob && !ko) ul.querySelector('a.btn')?.click();
+  if (!TOUCH && ok.length === 1 && ok[0].stampa && !ko) stampa(ok[0].stampa);
 }
 
 function stampa(html) {
+  // Safari su iPhone/iPad stamperebbe la pagina intera invece dell'iframe: apro il documento a parte
+  if (IOS) {
+    const w = window.open(URL.createObjectURL(new Blob([html.replace('</body>', '<script>addEventListener("load",()=>setTimeout(print,300))<\/script></body>')], { type: 'text/html' })));
+    if (w) return;
+  }
   const f = document.createElement('iframe');
   f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   document.body.appendChild(f);

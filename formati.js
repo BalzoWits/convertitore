@@ -82,17 +82,12 @@ export const ETICHETTE = {
 };
 
 const SFNT = new Set(['ttf', 'otf']);
-const WEBP_OK = (() => {
-  try { const c = document.createElement('canvas'); c.width = c.height = 1; return c.toDataURL('image/webp').startsWith('data:image/webp'); }
-  catch { return false; }
-})();
 
 export function destinazioni(fmt) {
   const f = FORMATI[fmt];
   let d = DEST[fmt] || [];
   if (f.cat !== 'immagini') d = d.filter((t) => t !== fmt && !(t === 'sfnt' && SFNT.has(fmt)));
   if (fmt === 'svg') d = d.filter((t) => t !== 'svg');
-  if (!WEBP_OK) d = d.filter((t) => !(f.cat === 'immagini' && t === 'webp'));
   return d;
 }
 
