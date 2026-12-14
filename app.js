@@ -119,6 +119,7 @@ function calcolaTarget() {
 
 function etichetta(t, cat, fmtUnico) {
   if (t === 'zip-tutti') return st.cartella ? 'ZIP della cartella' : 'ZIP (tutti insieme)';
+  if (cat === 'immagini' && t === 'svg') return 'SVG<small>vettoriale</small>';
   if (cat === 'immagini' && t === fmtUnico) return `${ETICHETTE[t]}<small>ridimensiona / comprimi</small>`;
   if (cat === 'pdf' && (t === 'png' || t === 'jpg')) return `${ETICHETTE[t]}<small>una immagine per pagina</small>`;
   if (cat === 'archivi' && t === 'zip') return 'ZIP';
@@ -154,6 +155,11 @@ function opzioniPer(cat, t) {
   const o = [];
   if (cat === 'immagini') {
     if (['jpg', 'webp', 'avif'].includes(t)) o.push({ id: `qualita-${t}`, tipo: 'range', et: 'Qualità', min: 10, max: 100, def: t === 'avif' ? 60 : 85, suff: '%' });
+    if (t === 'svg') {
+      o.push({ id: 'svg-colori', tipo: 'select', et: 'Colori', valori: [['2', '2 (bianco e nero)'], ['4', '4'], ['8', '8'], ['16', '16'], ['32', '32'], ['64', '64 (più fedele, file più pesante)']], def: '16' });
+      o.push({ id: 'svg-dettaglio', tipo: 'select', et: 'Dettaglio', valori: [['basso', 'basso (forme morbide, file leggero)'], ['medio', 'medio'], ['alto', 'alto (più preciso, più lento)']], def: 'medio' });
+      o.push({ tipo: 'nota', testo: 'L\'immagine viene ricalcata in forme vettoriali: rende al meglio con loghi, disegni e scritte; le foto diventano un\'illustrazione a zone di colore.' });
+    }
     if (t === 'ico') o.push({ id: 'ico-misure', tipo: 'checks', et: 'Misure', valori: [16, 24, 32, 48, 64, 128, 256], def: [16, 32, 48, 256] });
     else o.push({ id: 'lato-max', tipo: 'numero', et: 'Lato più lungo (px)', def: '', ph: 'originale', aiuto: 'Vuoto = dimensione originale. Le immagini non vengono mai ingrandite, gli SVG sì.' });
     if (fmts.has('svg') && t !== 'ico') o.push({ id: 'svg-lato', tipo: 'numero', et: 'SVG: lato più lungo (px)', def: 1024 });

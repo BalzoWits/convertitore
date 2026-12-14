@@ -9,6 +9,7 @@ export async function converti(t, items, o, ctx) {
   return perOgni(items, ctx, async (it) => {
     const src = await decodifica(it, o);
     if (t === 'ico') return { nome: conExt(it.file.name, 'ico'), blob: await ico(src, o['ico-misure']) };
+    if (t === 'svg') return { nome: conExt(it.file.name, 'svg'), blob: await ricalca(ridimensiona(src, o['lato-max']), o, ctx, it.file.name) };
     const c = ridimensiona(src, o['lato-max']);
     const blob = await codifica(c, t, o);
     return { nome: conExt(it.file.name, t), blob };
@@ -187,6 +188,45 @@ async function ico(c, misure) {
     out.set(pngs[i], off); off += pngs[i].length;
   });
   return new Blob([out], { type: MIME.ico });
+}
+
+// ---------- SVG (ricalco vettoriale) ----------
+const DETTAGLIO = {
+  // lato massimo su cui ricalcare, tolleranze di linee/curve, macchie più piccole di pathomit px ignorate
+  basso: { lato: 600, ltres: 2, qtres: 2, pathomit: 16, blurradius: 2 },
+  medio: { lato: 1000, ltres: 1, qtres: 1, pathomit: 8, blurradius: 1 },
+  alto: { lato: 1600, ltres: 0.5, qtres: 0.5, pathomit: 4, blurradius: 0 },
+};
+let worker, idWorker = 0;
+const attese = new Map();
+
+async function ricalca(c, o, ctx, nome) {
+  const d = DETTAGLIO[o['svg-dettaglio']] || DETTAGLIO.medio;
+  const W = c.width, H = c.height;
+  const piccola = ridimensiona(c, d.lato);
+  const colori = +o['svg-colori'] || 16;
+  const opzioni = {
+    ltres: d.ltres, qtres: d.qtres, pathomit: d.pathomit, rightangleenhance: true,
+    colorsampling: 2, numberofcolors: colori, mincolorratio: 0, colorquantcycles: 3,
+    blurradius: d.blurradius, blurdelta: 20, strokewidth: 0, linefilter: colori <= 4,
+    scale: 1, roundcoords: 1, viewbox: true, desc: false, lcpr: 0, qcpr: 0,
+  };
+  if (colori === 2) opzioni.pal = [{ r: 0, g: 0, b: 0, a: 255 }, { r: 255, g: 255, b: 255, a: 255 }];
+  const img = piccola.getContext('2d').getImageData(0, 0, piccola.width, piccola.height);
+  if (!worker) {
+    worker = new Worker(new URL('./svg-worker.js', import.meta.url));
+    worker.onmessage = (e) => { const a = attese.get(e.data.id); attese.delete(e.data.id); a?.(e.data); };
+  }
+  ctx.stato(`${nome}: ricalco in vettoriale…`);
+  const id = ++idWorker;
+  const r = await new Promise((ok) => {
+    attese.set(id, ok);
+    worker.postMessage({ id, data: img.data.buffer, width: img.width, height: img.height, opzioni }, [img.data.buffer]);
+  });
+  if (r.errore) throw new Error('Ricalco non riuscito: ' + r.errore);
+  // ricalcata in piccolo, ma l'SVG resta grande come l'originale
+  const svg = r.svg.replace('<svg ', `<svg width="${W}" height="${H}" `);
+  return new Blob([svg], { type: 'image/svg+xml' });
 }
 
 // ---------- PDF ----------

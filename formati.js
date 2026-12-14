@@ -51,7 +51,7 @@ export const CATEGORIE = {
   'tre-d': 'Modelli 3D', font: 'Font', documenti: 'Documenti',
 };
 
-const IMG = ['png', 'jpg', 'webp', 'avif', 'bmp', 'ico', 'pdf'];
+const IMG = ['png', 'jpg', 'webp', 'avif', 'svg', 'bmp', 'ico', 'pdf'];
 const DATI = ['xlsx', 'csv', 'tsv', 'ods', 'json', 'xml', 'html'];
 const TRED = ['stl', '3mf', 'obj', 'glb', 'ply'];
 const FONT = ['sfnt', 'woff', 'woff2'];
@@ -71,7 +71,7 @@ const DEST = {
 };
 
 export const ETICHETTE = {
-  png: 'PNG', jpg: 'JPG', webp: 'WebP', avif: 'AVIF', bmp: 'BMP', ico: 'ICO', pdf: 'PDF',
+  png: 'PNG', jpg: 'JPG', webp: 'WebP', avif: 'AVIF', svg: 'SVG', bmp: 'BMP', ico: 'ICO', pdf: 'PDF',
   xlsx: 'XLSX (Excel)', csv: 'CSV', tsv: 'TSV', ods: 'ODS (LibreOffice)', json: 'JSON', xml: 'XML', html: 'HTML',
   txt: 'Testo (TXT)', md: 'Markdown',
   'pdf-dividi': 'Una pagina per file', 'pdf-estrai': 'Solo alcune pagine', 'pdf-unisci': 'Unisci in un solo PDF',
@@ -91,6 +91,7 @@ export function destinazioni(fmt) {
   const f = FORMATI[fmt];
   let d = DEST[fmt] || [];
   if (f.cat !== 'immagini') d = d.filter((t) => t !== fmt && !(t === 'sfnt' && SFNT.has(fmt)));
+  if (fmt === 'svg') d = d.filter((t) => t !== 'svg');
   if (!WEBP_OK) d = d.filter((t) => !(f.cat === 'immagini' && t === 'webp'));
   return d;
 }
